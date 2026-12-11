@@ -1,0 +1,24 @@
+# Per-broadcast scoreboard crop regions, in pixels: [x, y, width, height].
+# Use `python -m src.sync_clock --game-id ... --video ... --preview-crop`
+# to save a frame with these boxes drawn, then adjust.
+broadcasts:
+  default:
+    clock_crop: [1500, 960, 140, 50]
+    period_crop: [1420, 960, 70, 50]
+
+ocr:
+  sample_every_s: 0.5      # how often to OCR the scoreboard
+  min_confidence: 0.4      # drop OCR reads below this
+  upscale: 3               # resize crop before OCR (helps small fonts)
+
+sync:
+  window_before_s: 3.0     # clip window around the logged shot time
+  window_after_s: 1.0
+  max_interp_gap_s: 10.0   # max video gap to interpolate across missing reads
+
+leaderboard:
+  min_shots: 30
+
+nba_api:
+  min_seconds_between_calls: 1.0
+  max_retries: 4

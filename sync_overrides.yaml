@@ -1,0 +1,8 @@
+# Manual sync for shots where OCR fails.
+# Format:
+#   "<GAME_ID>":
+#     <GAME_EVENT_ID>: <video timestamp in seconds>
+# Example:
+#   "0022400123":
+#     45: 612.5
+{}

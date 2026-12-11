@@ -1,0 +1,7 @@
+# Milestone 1: data + sync. Later milestones add their deps here (pinned).
+nba_api==1.12.0
+easyocr==1.7.2
+pandas==3.1.2
+numpy==2.5.5
+pyyaml==6.0.4
+pytest==9.2.0

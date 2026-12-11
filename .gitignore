@@ -1,0 +1,19 @@
+# Video, cache, outputs: never commit
+data/
+output/
+*.mp4
+*.mov
+*.mkv
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Graphics
+graphics/node_modules/
+graphics/out/
