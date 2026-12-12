@@ -6,7 +6,7 @@ from src.fetch_shots import is_jump_shot, raw_to_df, season_from_game_id
 def test_season_from_game_id():
     assert season_from_game_id("0022400123") == ("2024-25", "Regular Season")
     assert season_from_game_id("0042300401") == ("2023-24", "Playoffs")
-    assert season_from_game_id("0062500001") == ("2025-26", "IST")  # NBA Cup final
+    assert season_from_game_id("0062500001") == ("2025-26", "IST")
 
 
 def test_season_from_game_id_rejects_bad_input():

@@ -43,6 +43,7 @@ I need you to set up and test Milestone 1 of my project NBA Shotmeter on this co
    python -m src.fetch_shots --game-id <GAME_ID>
    ```
    Check that `data/<GAME_ID>/shots.csv` exists and has rows. If stats.nba.com times out or blocks the request, retry once. Then tell me the error. Don't hammer the API.
+   NBA Cup final game IDs (third digit `6`, e.g. `0062500001`) use season type `"IST"`, which hasn't been tested. If you get "No shots returned", verify the game ID on the game's NBA.com page. Then try other `season_type_all_star` values in `src/fetch_shots.py` (e.g. `"Regular Season"`) and tell me which one works.
 
 6. Set the scoreboard crop boxes:
    ```bash
