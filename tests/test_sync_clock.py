@@ -6,6 +6,7 @@ from src.sync_clock import clean_samples, match_shot, parse_clock, parse_period
 @pytest.mark.parametrize("text,expected", [
     ("11:45", 705.0), ("0:59", 59.0), ("45.3", 45.3), ("4.0", 4.0),
     ("12:00", 720.0), ("13:00", None), ("1:75", None), ("", None), ("abc", None),
+    ("10.44", 644.0), ("7.34", 454.0), ("223", 143.0), ("1044", 644.0),  # OCR-mangled colon
 ])
 def test_parse_clock(text, expected):
     assert parse_clock(text) == expected

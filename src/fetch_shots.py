@@ -15,7 +15,7 @@ from src.utils import CACHE_DIR, game_dir, load_config, validate_game_id
 log = logging.getLogger(__name__)
 
 # Game id digit 3 -> stats.nba.com SeasonType. "6" = NBA Cup final (not in nba_api's
-# enums; "IST" is the stats site's In-Season Tournament type, unverified).
+# enums; "IST" is the stats site's In-Season Tournament type, verified on 0062500001).
 SEASON_TYPES = {"2": "Regular Season", "4": "Playoffs", "5": "PlayIn", "6": "IST"}
 NON_JUMP_WORDS = ("layup", "dunk", "hook", "tip", "putback", "alley oop", "finger roll")
 

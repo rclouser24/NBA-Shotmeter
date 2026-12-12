@@ -3,13 +3,13 @@
 # to save a frame with these boxes drawn, then adjust.
 broadcasts:
   default:
-    clock_crop: [1500, 960, 140, 50]
-    period_crop: [1420, 960, 70, 50]
+    clock_crop: [1392, 1362, 156, 50]
+    period_crop: [1305, 1362, 82, 50]
 
 ocr:
   sample_every_s: 0.5      # how often to OCR the scoreboard
   min_confidence: 0.4      # drop OCR reads below this
-  upscale: 3               # resize crop before OCR (helps small fonts)
+  upscale: 2               # resize crop before OCR (helps small fonts)
 
 sync:
   window_before_s: 3.0     # clip window around the logged shot time
