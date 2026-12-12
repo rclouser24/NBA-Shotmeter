@@ -14,7 +14,9 @@ from src.utils import CACHE_DIR, game_dir, load_config, validate_game_id
 
 log = logging.getLogger(__name__)
 
-SEASON_TYPES = {"2": "Regular Season", "4": "Playoffs", "5": "PlayIn"}
+# Game id digit 3 -> stats.nba.com SeasonType. "6" = NBA Cup final (not in nba_api's
+# enums; "IST" is the stats site's In-Season Tournament type, unverified).
+SEASON_TYPES = {"2": "Regular Season", "4": "Playoffs", "5": "PlayIn", "6": "IST"}
 NON_JUMP_WORDS = ("layup", "dunk", "hook", "tip", "putback", "alley oop", "finger roll")
 
 KEEP_COLUMNS = [
@@ -84,6 +86,9 @@ def fetch_shotchart_raw(game_id, cfg):
         api["min_seconds_between_calls"],
         api["max_retries"],
     )
+    if raw_to_df(resp).empty:
+        # Don't cache empty results: usually a wrong season/season type, not a real empty game.
+        raise RuntimeError(f"No shots returned for {game_id} ({season}, {season_type})")
     cache_file.write_text(json.dumps(resp), encoding="utf-8")
     return resp
 
