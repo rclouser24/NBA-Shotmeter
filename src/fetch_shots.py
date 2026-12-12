@@ -14,7 +14,7 @@ from src.utils import CACHE_DIR, game_dir, load_config, validate_game_id
 
 log = logging.getLogger(__name__)
 
-SEASON_TYPES = {"2": "Regular Season", "4": "Playoffs", "5": "PlayIn"}
+SEASON_TYPES = {"2": "Regular Season", "4": "Playoffs", "5": "PlayIn", "6": "IST"}  # 6 = NBA Cup final
 NON_JUMP_WORDS = ("layup", "dunk", "hook", "tip", "putback", "alley oop", "finger roll")
 
 KEEP_COLUMNS = [

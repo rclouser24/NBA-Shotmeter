@@ -20,7 +20,7 @@ from src.utils import ROOT, game_dir, load_config, load_yaml, validate_game_id, 
 
 log = logging.getLogger(__name__)
 
-CLOCK_RE = re.compile(r"^(\d{1,2}):(\d{2})$")   # 11:45
+CLOCK_RE = re.compile(r"^(\d{1,2})[:.]?(\d{2})$")  # 11:45 (OCR often reads ":" as "." or drops it)
 TENTHS_RE = re.compile(r"^(\d{1,2})\.(\d)$")    # 45.3 (under a minute)
 PERIOD_RE = re.compile(r"^(\d)?(ST|ND|RD|TH|OT|Q)$")
 
@@ -109,24 +109,25 @@ def ocr_video(video, bcast, ocr_cfg):
 
     reader = easyocr.Reader(["en"], verbose=False)
     cap = cv2.VideoCapture(str(video))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    step = max(1, round(fps * ocr_cfg["sample_every_s"]))
-    rows, idx = [], 0
+    # Use each frame's own timestamp, not frame_index / fps: screen recordings are
+    # variable frame rate, and the index drifts many seconds from real video time.
+    rows, next_s = [], 0.0
     while True:
         ok = cap.grab()
         if not ok:
             break
-        if idx % step == 0:
+        video_s = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        if video_s >= next_s:
+            next_s = video_s + ocr_cfg["sample_every_s"]
             _, frame = cap.retrieve()
             up, conf = ocr_cfg["upscale"], ocr_cfg["min_confidence"]
             clock_txt = read_text(reader, crop(frame, bcast["clock_crop"], up), "0123456789:.", conf)
             period_txt = read_text(reader, crop(frame, bcast["period_crop"], up),
                                    "0123456789STNDRDHOTQstndrdhotq", conf)
-            rows.append({"video_s": idx / fps, "clock_text": clock_txt, "period_text": period_txt,
+            rows.append({"video_s": video_s, "clock_text": clock_txt, "period_text": period_txt,
                          "clock_s": parse_clock(clock_txt), "period": parse_period(period_txt)})
             if len(rows) % 200 == 0:
-                log.info("OCR %.0f s of video", idx / fps)
-        idx += 1
+                log.info("OCR %.0f s of video", video_s)
     cap.release()
     return pd.DataFrame(rows)
 
