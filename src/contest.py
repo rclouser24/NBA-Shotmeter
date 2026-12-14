@@ -297,7 +297,7 @@ def synced_shots(gdir):
     return sync[sync["video_ts"].notna()]
 
 
-XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor",
+XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor", "player_factor",
             "xfg", "league_xfg", "difficulty", "difficulty_label", "pts_above_expected"]
 
 

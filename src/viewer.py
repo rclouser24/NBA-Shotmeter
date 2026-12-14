@@ -128,7 +128,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="stats"></div>
-  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Difficulty 1–10 = how hard the shot is for an average NBA player, from where it was taken, how closely it was guarded and the shot type (1 = made 70% of the time, 10 = 25%). The player's own make chance uses their season FG% from that spot instead. Points vs expected = actual points − expected points.</div>
+  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Difficulty 1–10 compares the shot with a typical shot from the same spot by an average NBA player (5 = typical): a closer defender, a harder shot type (pull-up, step-back, fadeaway…) and the shooter's weaker zones raise it; an open catch-and-shoot and the shooter's strong zones lower it. Points vs expected = actual points − expected points.</div>
 </main>
 <aside>
   <header><h1>Jump shots · __GAME_ID__</h1><p id="count"></p></header>

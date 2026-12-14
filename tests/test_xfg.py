@@ -64,8 +64,11 @@ def test_shot_type_factor_compares_with_same_zone_and_shrinks_to_one():
     assert f["Pullup Jump shot"] < shrunk["Pullup Jump shot"] < 1 < shrunk["Jump Shot"] < f["Jump Shot"]
 
 
-def test_difficulty_scale_and_labels():
-    assert difficulty(0.70) == 1.0 and difficulty(0.95) == 1.0
-    assert difficulty(0.25) == 10.0 and difficulty(0.10) == 10.0
-    assert difficulty(0.385) == 7.3  # wide-open catch-and-shoot three
-    assert [difficulty_label(x) for x in (2, 7.3, 8, 9.2)] == ["Easy", "Medium", "Hard", "Very hard"]
+def test_difficulty_is_relative_to_the_spot():
+    assert difficulty(1.0, 1.0) == 5.0                  # typical shot from that spot, two or three
+    assert difficulty(1.068, 1.031) == pytest.approx(3.1)  # wide-open catch-and-shoot
+    assert difficulty(0.886, 1.031) == pytest.approx(6.8)  # very tight catch-and-shoot three
+    assert difficulty(1.307, 0.97) == 1.0 and difficulty(0.6, 0.9) == 10.0
+    assert [difficulty_label(x) for x in (3.1, 5, 6.8, 9)] == ["Easy", "Medium", "Hard", "Very hard"]
+    # the shooter's own zone: 45% where the league makes 36% makes the same shot easier for that shooter
+    assert difficulty(1.0, 1.0, 0.45 / 0.36) < 5 < difficulty(1.0, 1.0, 0.30 / 0.36)
