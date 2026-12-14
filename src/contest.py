@@ -4,7 +4,8 @@ defender in the video (in court feet), grade the contest, and compute xFG%.
 Usage: python -m src.contest --game-id 0022400123 --video data/video/game.mp4
 Inputs:  data/<game_id>/sync.csv, config.yaml (contest:, xfg:, games:<id>:light_jersey_team),
          models/court_keypoints.pt (python -m src.court --train ...)
-Outputs: data/<game_id>/contest.csv, data/<game_id>/contest/<event_id>.jpg (annotated release frame)
+Outputs: data/<game_id>/contest.csv, data/<game_id>/contest/<event_id>.jpg (annotated release frame),
+         data/<game_id>/overlay.json (per-frame court fit, shooter and closest defender for the viewer)
 
 Method (v1):
 - Court keypoint model -> rough homography, refined onto the painted lines -> pixels to court feet.
@@ -20,6 +21,7 @@ Method (v1):
 --xfg-only recomputes xFG% from the existing contest.csv without reading the video.
 """
 import argparse
+import json
 import logging
 import math
 import shutil
@@ -85,6 +87,47 @@ def pick_shooter(frames, team_group, locations, lift_bonus_ft, max_loc_ft):
     return None if best is None else best[1:]
 
 
+def ball_release(boxes, balls, i, before=10, after=5):
+    """Release frame from the ball. boxes: {frame index: shooter box (x1, y1, x2, y2)};
+    balls: {frame index: [(cx, cy), ...]} ball centres; i: the pose-based pick.
+
+    The ball is "in hand" when its centre is at shoulder height or above in the shooter's box. If the ball
+    later shows up in the air above the shooter's head, the release is the frame before that;
+    otherwise (in-flight ball lost in motion blur) it is the last in-hand frame.
+    Returns (frame index, "ball") or (i, "pose") when the ball doesn't settle it.
+    """
+    in_hand, above = [], []
+    for k in range(max(0, i - before), i + after + 1):
+        box = boxes.get(k)
+        if box is None:
+            continue
+        x1, y1, x2, y2 = box
+        w, h = x2 - x1, y2 - y1
+        for cx, cy in balls.get(k, []):
+            # shoulder height and up (the set point); a dribble or a crouched gather doesn't count
+            if x1 - 0.25 * w <= cx <= x2 + 0.25 * w and y1 - 0.35 * h <= cy <= y1 + 0.2 * h:
+                in_hand.append(k)
+            elif cy < y1 and abs(cx - (x1 + x2) / 2) <= 2.5 * w:
+                above.append(k)
+    # the ball seen in the air above the shooter after it was last in hand (a catch, a dribble
+    # pick-up) means it was released just before that; otherwise the last in-hand frame is it
+    last_hand = max(in_hand) if in_hand else -1
+    flight = [k for k in above if k > last_hand]
+    if flight:
+        k = min(flight) - 1
+        return (k, "ball") if k in boxes else (min(flight), "ball")
+    if in_hand:
+        return last_hand, "ball"
+    return i, "pose"
+
+
+def detect_balls(model, frame, ccfg):
+    """Ball centres [(cx, cy), ...] in frame pixels (COCO class 32, sports ball)."""
+    r = model.predict(frame, classes=[32], imgsz=ccfg["ball_imgsz"], conf=ccfg["ball_conf"],
+                      device=ccfg.get("device") or None, verbose=False)[0]
+    return [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in r.boxes.xyxy.tolist()]
+
+
 def floor_track(frames, i, player, back_s, max_step_ft=6.0, allowed=None):
     """`player` (from frame i) followed back back_s seconds, frame by frame, by the nearest
     player in court feet. Returns {frame index: player dict}. allowed(frame_index, p) filters
@@ -105,6 +148,56 @@ def floor_track(frames, i, player, back_s, max_step_ft=6.0, allowed=None):
     return track
 
 
+def follow(frames, i, player, max_step_ft=6.0):
+    """`player` from frame i followed through every frame of the window, backward and forward,
+    by the nearest player in court feet. Players of the other team are never taken (in a crowd
+    the nearest player is often the defender touching them); unknown-team players are, since a
+    jersey is often hidden mid-play. Returns {frame index: player dict}."""
+    group = player.get("group")
+    same = (lambda k, p: p["group"] in (group, None)) if group else None
+    track = floor_track(frames, i, player, float("inf"), max_step_ft, allowed=same)
+    ref = player
+    for k in range(i + 1, len(frames)):
+        cands = [p for p in frames[k][1] if p.get("court") is not None and (same is None or same(k, p))]
+        if not cands:
+            break
+        near = min(cands, key=lambda p: dist(p["court"], ref["court"]))
+        if dist(near["court"], ref["court"]) > max_step_ft:
+            break
+        track[k] = ref = near
+    return track
+
+
+def overlay_frames(frames, homs, kps, i, shooter, other, min_conf, back_s):
+    """What the viewer draws over the video for one shot, per sampled frame: the court fit,
+    the court landmarks the model found, the shooter, the closest defender and their distance.
+
+    The live distance uses the measurement's own definition (closest_defender), so at the
+    release it equals the measured contest: from the gather on, the shooter's spot is held where
+    they took off, and each defender counts at the closer of now and back_s earlier."""
+    track = follow(frames, i, shooter)
+    gather = floor_track(frames, i, shooter, back_s)
+    g, spot = min(gather), gather[min(gather)]["court"]
+    out = []
+    for k, ((t, players), H, kp) in enumerate(zip(frames, homs, kps)):
+        f = {"t": round(t, 2), "release": k == i}
+        if kp is not None:
+            f["kp"] = [[j, round(float(x)), round(float(y))] for j, (x, y, c) in enumerate(kp) if c >= min_conf]
+        if H is not None:
+            G = np.linalg.inv(H)
+            f["G"] = [round(float(v), 6) for v in (G / G[2, 2]).ravel()]
+        s = track.get(k)
+        if s is not None:
+            f["shooter"] = [round(v) for v in s["box"]]
+            defs = [p for p in players if p is not s and p["group"] in (other, None)]
+            if defs:
+                ft, d = closest_defender(frames, k, s, defs, back_s, spot if k >= g else s["court"])
+                f["defender"] = [round(v) for v in d["box"]]
+                f["ft"] = round(ft, 1)
+        out.append(f)
+    return out
+
+
 def floor_spot(frames, i, player, back_s, max_step_ft=6.0):
     """Court position of `player` back_s seconds before frame i. Half a second before release a
     shooter's feet are on the floor; at release they are in the air, which throws it off."""
@@ -112,13 +205,14 @@ def floor_spot(frames, i, player, back_s, max_step_ft=6.0):
     return track[min(track)]["court"]
 
 
-def closest_defender(frames, i, shooter, defenders, back_s):
+def closest_defender(frames, i, shooter, defenders, back_s, spot=None):
     """(feet, defender) for the closest defender. Each defender is measured from the shooter's
     floor spot at two moments, keeping the smaller: where they stand at release, and where they
     stood back_s earlier (a jumping defender's feet leave the floor and read too far away).
-    A defender's track is kept off the shooter's own track."""
+    A defender's track is kept off the shooter's own track. spot overrides the shooter's spot."""
     shooter_track = floor_track(frames, i, shooter, back_s)
-    spot = shooter_track[min(shooter_track)]["court"]
+    if spot is None:
+        spot = shooter_track[min(shooter_track)]["court"]
     best = None
     for d in defenders:
         track = floor_track(frames, i, d, back_s, allowed=lambda k, p: p is not shooter_track.get(k))
@@ -212,14 +306,15 @@ def annotate(frame, H, players, shooter, defenders, closest, text):
     return cv2.resize(img, None, fx=0.5, fy=0.5)
 
 
-def measure_shot(pose, court_model, cap, shot, cfg, light_team, out_img):
+def measure_shot(pose, court_model, ball_model, cap, shot, cfg, light_team, out_img):
     import cv2
     ccfg = cfg["contest"]
-    frames, images, homs = [], [], []
+    frames, images, homs, kps = [], [], [], []
     for t, frame in read_frames(cap, shot.video_ts - ccfg["search_before_s"],
                                 shot.video_ts + ccfg["search_after_s"], ccfg["sample_fps"]):
-        H = court.frame_homography(court_model, frame, ccfg.get("device") or None,
-                                   ccfg["court_min_conf"], ccfg["court_min_quality"])
+        H, kp = court.frame_fit(court_model, frame, ccfg.get("device") or None,
+                                ccfg["court_min_conf"], ccfg["court_min_quality"])
+        kps.append(kp)
         players = []
         if H is not None:
             for p in detect_players(pose, frame, ccfg):
@@ -240,6 +335,13 @@ def measure_shot(pose, court_model, cap, shot, cfg, light_team, out_img):
     if found is None:
         return {"status": "no_shooter", "detail": "no shooting-team player near the logged shot spot"}
     i, shooter, basket, loc_err = found
+    # refine the release with the ball: the pose pick is often a few frames off
+    track = follow(frames, i, shooter)
+    near = [k for k in track if abs(k - i) <= ccfg["ball_search_frames"]]
+    balls = {k: detect_balls(ball_model, images[k], ccfg) for k in near}
+    i, release_source = ball_release({k: track[k]["box"] for k in near}, balls, i,
+                                     ccfg["ball_search_frames"], ccfg["ball_search_frames"])
+    shooter = track[i]
     t, players = frames[i]
     # a defender jumping at the shooter often hides their jersey, so unknown team counts too
     defenders = [p for p in players if p is not shooter and p["group"] in (other, None)]
@@ -249,10 +351,12 @@ def measure_shot(pose, court_model, cap, shot, cfg, light_team, out_img):
     ft, closest = closest_defender(frames, i, shooter, defenders, ccfg["floor_lookback_s"])
     cv2.imwrite(str(out_img), annotate(
         images[i], homs[i], players, shooter, defenders, closest,
-        f"{shot.PLAYER_NAME}: closest D {ft:.1f} ft ({contest_level(ft)}), {loc_err:.1f} ft from logged spot"))
-    return {"status": "ok", "release_ts": round(t, 2), "basket": basket, "loc_error_ft": round(loc_err, 1),
+        f"{shot.PLAYER_NAME}: closest D {ft:.1f} ft ({contest_level(ft)}), release by {release_source}"))
+    return {"status": "ok", "release_ts": round(t, 2), "release_source": release_source, "basket": basket, "loc_error_ft": round(loc_err, 1),
             "defender_ft": round(ft, 1), "contest": contest_level(ft), "players_seen": len(players),
-            "defenders_seen": len(defenders)}
+            "defenders_seen": len(defenders),
+            "_overlay": overlay_frames(frames, homs, kps, i, shooter, other, ccfg["court_min_conf"],
+                                      ccfg["floor_lookback_s"])}
 
 
 def contest_game(game_id, video):
@@ -270,18 +374,21 @@ def contest_game(game_id, video):
     from ultralytics import YOLO
     pose = load_model(cfg["contest"]["model"])
     court_model = YOLO(str(court_weights))
+    ball_model = load_model(cfg["contest"]["ball_model"])
     cap = cv2.VideoCapture(str(video))
     img_dir = gdir / "contest"
     img_dir.mkdir(exist_ok=True)
     rows = []
     for n, shot in enumerate(shots.itertuples(), 1):
-        r = measure_shot(pose, court_model, cap, shot, cfg, light_team, img_dir / f"{int(shot.GAME_EVENT_ID)}.jpg")
+        r = measure_shot(pose, court_model, ball_model, cap, shot, cfg, light_team, img_dir / f"{int(shot.GAME_EVENT_ID)}.jpg")
         r["GAME_EVENT_ID"] = shot.GAME_EVENT_ID
         log.info("[%d/%d] event %s %s: %s", n, len(shots), shot.GAME_EVENT_ID, shot.PLAYER_NAME,
                  f"D {r['defender_ft']} ft {r['contest']} (spot err {r['loc_error_ft']} ft)"
                  if r["status"] == "ok" else r["status"])
         rows.append(r)
     cap.release()
+    overlay = {str(int(r["GAME_EVENT_ID"])): r.pop("_overlay") for r in rows if "_overlay" in r}
+    (gdir / "overlay.json").write_text(json.dumps(overlay, separators=(",", ":")), encoding="utf-8")
     out = add_xfg(pd.DataFrame(rows), shots, game_id, cfg)
     out.to_csv(gdir / "contest.csv", index=False)
     log.info("Measured %d/%d synced shots -> %s", (out["status"] == "ok").sum(), len(out), gdir / "contest.csv")

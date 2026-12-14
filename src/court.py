@@ -208,21 +208,26 @@ def plausible(G, shape, min_lane_area=0.004):
 
 def frame_homography(model, frame, device=None, min_conf=0.5, min_quality=0.18, scale=0.5):
     """Pixel -> court H for one frame: keypoint model, then line refinement. None if it doesn't fit."""
+    return frame_fit(model, frame, device, min_conf, min_quality, scale)[0]
+
+
+def frame_fit(model, frame, device=None, min_conf=0.5, min_quality=0.18, scale=0.5):
+    """(pixel -> court H or None, detected keypoints (33, 3) or None) for one frame."""
     import cv2
     kp = detect_court(model, frame, device)
     H = homography(kp, min_conf) if kp is not None else None
     if H is None:
-        return None
+        return None, kp
     S = np.diag([scale, scale, 1.0])
     small = cv2.resize(frame, None, fx=scale, fy=scale)
     mask = line_mask(small)
     G = refine(mask, S @ np.linalg.inv(H))
     if G is None or not plausible(G, mask.shape):
-        return None
+        return None, kp
     q, n = fit_quality(mask, G)
     if q < min_quality or n < 150:
-        return None
-    return np.linalg.inv(np.linalg.inv(S) @ G)
+        return None, kp
+    return np.linalg.inv(np.linalg.inv(S) @ G), kp
 
 
 def train_court(data_yaml, epochs=100, start=None):

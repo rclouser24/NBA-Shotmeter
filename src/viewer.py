@@ -37,11 +37,14 @@ def build_viewer(game_id, video):
     contest_file = gdir / "contest.csv"
     contest = pd.read_csv(contest_file) if contest_file.exists() else None
     shots = shots_for_viewer(pd.read_csv(gdir / "sync.csv"), contest)
+    overlay_file = gdir / "overlay.json"
+    overlay = overlay_file.read_text(encoding="utf-8") if overlay_file.exists() else "{}"
     out = gdir / "viewer.html"
     video_src = os.path.relpath(video, gdir)
     html = (PAGE.replace("__GAME_ID__", game_id)
                 .replace("__VIDEO_SRC__", json.dumps(video_src))
-                .replace("__SHOTS__", json.dumps(shots)))
+                .replace("__SHOTS__", json.dumps(shots))
+                .replace("__OVERLAY__", overlay))
     out.write_text(html, encoding="utf-8")
     log.info("Wrote %s (%d shots)", out, len(shots))
     return out
@@ -71,6 +74,8 @@ PAGE = r"""<!DOCTYPE html>
   main { display:flex; flex-direction:column; min-width:0; padding:16px; gap:12px; }
   .stage { position:relative; background:#000; border-radius:10px; overflow:hidden; }
   video { display:block; width:100%; max-height:calc(100vh - 150px); }
+  #ov { position:absolute; inset:0; pointer-events:none; }
+  .toggle { display:inline-flex; align-items:center; gap:4px; margin-right:10px; color:var(--text); cursor:pointer; }
   .card { position:absolute; top:16px; left:16px; max-width:420px; zoom:.8; background:rgba(14,15,18,.86);
           border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px;
           padding:12px 16px; min-width:260px; backdrop-filter:blur(6px);
@@ -120,6 +125,7 @@ PAGE = r"""<!DOCTYPE html>
 <main>
   <div class="stage">
     <video id="v" controls preload="auto"></video>
+    <canvas id="ov"></canvas>
     <div class="card" id="card">
       <div class="who" id="cWho"></div>
       <div class="what" id="cWhat"></div>
@@ -128,7 +134,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="stats"></div>
-  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Difficulty 1–10 (5 = a typical jump shot) goes up with a closer defender, a harder shot type (pull-up, step-back, fadeaway…), a longer, lower-percentage spot (threes) and the shooter's weaker zones. Points vs expected = actual points − expected points.</div>
+  <div class="hint"><label class="toggle"><input type="checkbox" id="cv" checked> Court vision</label><kbd>C</kbd> toggle · <kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Difficulty 1–10 (5 = a typical jump shot) goes up with a closer defender, a harder shot type (pull-up, step-back, fadeaway…), a longer, lower-percentage spot (threes) and the shooter's weaker zones. Points vs expected = actual points − expected points.</div>
 </main>
 <aside>
   <header><h1>Jump shots · __GAME_ID__</h1><p id="count"></p></header>
@@ -136,6 +142,16 @@ PAGE = r"""<!DOCTYPE html>
 </aside>
 <script>
 const SHOTS = __SHOTS__;
+const OVERLAY = __OVERLAY__;   // per shot: sampled frames with court fit, landmarks, shooter, closest defender
+// smooth the live distance (median of 3 neighbouring samples): single-frame detection glitches
+// otherwise make it jump around
+for (const frames of Object.values(OVERLAY)) {
+  const raw = frames.map(f => f.ft);
+  frames.forEach((f, k) => {
+    const w = raw.slice(Math.max(0, k - 1), k + 2).filter(x => x != null).sort((a, b) => a - b);
+    if (f.ft != null && w.length && !f.release) f.ft = w[Math.floor(w.length / 2)];  // release = measured value
+  });
+}
 const v = document.getElementById("v");
 v.src = __VIDEO_SRC__;
 const REVEAL_AFTER = 1.5;          // seconds after video_ts before showing MADE/MISSED
@@ -239,12 +255,109 @@ function render() {
   card.classList.add("on");
 }
 
+// ---------- court vision overlay ----------
+const ov = document.getElementById("ov"), ctx = ov.getContext("2d"), cvBox = document.getElementById("cv");
+const COURT = (() => {   // court lines in feet (x 0..94, y 0..50), as polylines
+  const L = [[[0, 0], [94, 0], [94, 50], [0, 50], [0, 0]]];
+  const arc = (cx, cy, r, a0, a1) => Array.from({length: 41}, (_, i) => { const a = a0 + (a1 - a0) * i / 40; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+  for (const m of [x => x, x => 94 - x]) {
+    const mir = pts => pts.map(([x, y]) => [m(x), y]);
+    const a = Math.asin(22 / 23.75);
+    L.push(mir([[0, 17], [19, 17], [19, 33], [0, 33]]));                       // lane
+    L.push(mir(arc(19, 25, 6, -Math.PI / 2, Math.PI / 2)));                     // free-throw circle
+    L.push(mir([[0, 3], [14, 3], ...arc(5.25, 25, 23.75, -a, a), [14, 47], [0, 47]]));  // three-point line
+  }
+  return L;
+})();
+const HALF = [[47, 0], [47, 50]];
+const LEVEL = ft => ft < 2 ? ["Very tight", "#ff5d5d"] : ft < 4 ? ["Tight", "#ff9f43"] : ft < 6 ? ["Open", "#f5b942"] : ["Wide open", "#3ecf8e"];
+const lerp = (a, b, f) => a + (b - a) * f;
+const lerpArr = (a, b, f) => a && b ? a.map((x, i) => lerp(x, b[i], f)) : (f < .5 ? a : b) || null;
+
+function overlayAt(t) {
+  for (const [id, frames] of Object.entries(OVERLAY)) {
+    if (!frames.length || t < frames[0].t - 0.05 || t > frames[frames.length - 1].t + 0.1) continue;
+    let k = frames.findIndex(f => f.t > t);
+    if (k === -1) return {id, frames, a: frames[frames.length - 1], b: null, f: 0};
+    if (k === 0) return {id, frames, a: frames[0], b: null, f: 0};
+    const a = frames[k - 1], b = frames[k];
+    return {id, frames, a, b, f: (t - a.t) / (b.t - a.t)};
+  }
+  return null;
+}
+function project(G, [x, y]) {
+  const w = G[6] * x + G[7] * y + G[8];
+  return w > 1e-6 ? [(G[0] * x + G[1] * y + G[2]) / w, (G[3] * x + G[4] * y + G[5]) / w] : null;
+}
+function pill(x, y, text, color) {
+  ctx.font = "600 15px -apple-system, sans-serif";
+  const w = ctx.measureText(text).width + 16;
+  ctx.fillStyle = "rgba(14,15,18,.85)"; ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 13, w, 26, 13); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 1);
+}
+function drawOverlay() {
+  const W = v.clientWidth, H = v.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = W * dpr; ov.height = H * dpr; ov.style.width = W + "px"; ov.style.height = H + "px"; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (!cvBox.checked || !v.videoWidth) return;
+  const o = overlayAt(v.currentTime);
+  if (!o) return;
+  const s = Math.min(W / v.videoWidth, H / v.videoHeight), ox = (W - v.videoWidth * s) / 2, oy = (H - v.videoHeight * s) / 2;
+  const P = ([x, y]) => [ox + x * s, oy + y * s];
+  const {a, b, f} = o, near = !b || f < .5 ? a : b;
+  // court fit
+  const G = lerpArr(a.G, b && b.G, f) || near.G;
+  if (G) {
+    const line = (pts, color, width) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); let pen = false;
+      for (const c of pts) { const p = project(G, c); if (!p) { pen = false; continue; } const [x, y] = P(p); pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
+      ctx.stroke();
+    };
+    ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, v.videoWidth * s, v.videoHeight * s); ctx.clip();
+    for (const pl of COURT) line(pl, "rgba(255,59,107,.85)", 2.5);
+    line(HALF, "rgba(212,245,60,.95)", 3);
+    ctx.restore();
+  }
+  // landmarks the court model found
+  for (const [, x, y] of near.kp || []) {
+    const [px, py] = P([x, y]);
+    ctx.fillStyle = "#ff3b6b"; ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill();
+  }
+  // shooter, closest defender and the live distance
+  const sh = lerpArr(a.shooter, b && b.shooter, f), df = lerpArr(a.defender, b && b.defender, f);
+  if (sh) {
+    const [x1, y1] = P([sh[0], sh[1]]), [x2, y2] = P([sh[2], sh[3]]);
+    ctx.strokeStyle = "#f5b942"; ctx.lineWidth = 2.5; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    pill((x1 + x2) / 2, y1 - 16, "SHOOTER", "#f5b942");
+  }
+  const ft = a.ft != null && b && b.ft != null ? lerp(a.ft, b.ft, f) : near.ft;
+  if (sh && df && ft != null) {
+    const [lvl, col] = LEVEL(ft);
+    const [d1, e1] = P([df[0], df[1]]), [d2, e2] = P([df[2], df[3]]);
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.strokeRect(d1, e1, d2 - d1, e2 - e1);
+    const [sx, sy] = P([(sh[0] + sh[2]) / 2, sh[3]]), [dx, dy] = P([(df[0] + df[2]) / 2, df[3]]);
+    ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(dx, dy); ctx.stroke(); ctx.setLineDash([]);
+    // closing or backing off: compare with ~0.3 s earlier
+    const i = o.frames.indexOf(near), prev = o.frames.slice(Math.max(0, i - 3), i).find(p => p.ft != null);
+    const trend = prev ? (ft < prev.ft - 0.3 ? " ↓ closing" : ft > prev.ft + 0.3 ? " ↑" : "") : "";
+    pill((sx + dx) / 2, (sy + dy) / 2, `${ft.toFixed(1)} ft · ${lvl}${trend}`, col);
+  }
+  if (near.release) {
+    const shot = SHOTS.find(x => String(x.GAME_EVENT_ID) === o.id);
+    const txt = shot && shot.defender_ft != null ? `RELEASE · contest measured ${shot.defender_ft.toFixed(1)} ft` : "RELEASE";
+    pill(ox + 150, oy + v.videoHeight * s - 70, txt, "#e8e9ec");
+  }
+}
+cvBox.onchange = drawOverlay;
+
 v.addEventListener("timeupdate", render);
 v.addEventListener("seeked", render);
-(function loop() { render(); requestAnimationFrame(loop); })();
+(function loop() { render(); drawOverlay(); requestAnimationFrame(loop); })();
 render();
 
 document.addEventListener("keydown", e => {
+  if (e.key === "c" || e.key === "C") { cvBox.checked = !cvBox.checked; drawOverlay(); return; }
   if (e.target.tagName === "INPUT") return;
   const t = v.currentTime;
   if (e.key === "n" || e.key === "N") seekTo(SHOTS.findIndex(s => s.window_start > t + 0.1));
