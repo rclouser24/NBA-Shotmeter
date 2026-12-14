@@ -1,12 +1,43 @@
-# Video, cache, outputs: never commit
+# --- Game footage and anything derived from it: NEVER commit (NBA broadcast content) ---
+# Covers data/video/ (recordings), data/court_finetune/ (frames cut from games),
+# data/<game_id>/ (clips, release-frame JPGs, crop previews, viewer.html), data/cache/.
 data/
 output/
+reports/*
+!reports/.gitkeep
 *.mp4
 *.mov
 *.mkv
+*.avi
+*.webm
+*.m4v
+*.ts
+# Frames, previews and screenshots (e.g. anchor_60.jpg, worst.jpg from tools/court_training)
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.webp
+*.tif
+*.tiff
+# Court registration tracks
+*.npz
+
+# --- Datasets and model weights: download or train them (see README) ---
+data/court_dataset/
+models/
+runs/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.mlpackage/
+*.torchscript
 
 # Secrets
 .env
+.env.*
 
 # Python
 __pycache__/
@@ -18,5 +49,5 @@ __pycache__/
 graphics/node_modules/
 graphics/out/
 
-# Model weights
-models/
+# OS
+.DS_Store
