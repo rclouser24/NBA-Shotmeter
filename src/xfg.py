@@ -1,7 +1,7 @@
 """Expected FG% (xFG%) for a jump shot.
 
     xFG = player's zone FG% (shrunk toward league)  x  contest factor  x  shot-type factor
-    difficulty (1-10) from an average player's make chance = league zone FG% x contest x shot type
+    difficulty (1-10) = 5 - 20 x ln(contest x shot type x (player zone FG% / league zone FG%)^0.5)
 
 - Player's zone FG%: the shooter's regular-season makes/attempts from the shot's zone
   (SHOT_ZONE_BASIC + AREA + RANGE), shrunk toward the league zone average:
@@ -19,6 +19,7 @@ All NBA data comes from stats.nba.com via nba_api, cached in data/cache/.
 """
 import json
 import logging
+import math
 
 import pandas as pd
 
@@ -97,15 +98,20 @@ def expected_fg(zone_fg, factor, type_factor=1.0):
     return min(0.99, max(0.01, zone_fg * factor * type_factor))
 
 
-# Difficulty scale anchors: an average NBA player's make chance that scores 1 and 10.
-EASIEST, HARDEST = 0.70, 0.25
-DIFFICULTY_LABELS = [(4.0, "Easy"), (7.5, "Medium"), (8.5, "Hard"), (float("inf"), "Very hard")]
+# Difficulty compares a shot with a typical shot from the same spot, so threes don't score harder
+# just for going in less often: 5 = typical, each 5% lower make chance adds about 1 point.
+DIFFICULTY_SCALE = 20.0
+PLAYER_WEIGHT = 0.5  # the shooter's zone FG% counts at half weight: zone samples are small
+DIFFICULTY_LABELS = [(3.5, "Easy"), (6.0, "Medium"), (8.0, "Hard"), (float("inf"), "Very hard")]
 
 
-def difficulty(league_make_chance):
-    """Shot difficulty 1-10 from an average NBA player's make chance on this shot
-    (league zone FG% x contest factor x shot-type factor): 70%+ -> 1, 25% or less -> 10."""
-    d = 1 + 9 * (EASIEST - league_make_chance) / (EASIEST - HARDEST)
+def difficulty(contest_factor, type_factor, player_factor=1.0):
+    """Shot difficulty 1-10 versus a typical shot from the same spot by an average NBA player:
+    5 - 20 x ln(contest x shot type x player^0.5), where player = the shooter's own season FG%
+    from that zone (shrunk toward league) / the league's, at half weight (small samples). 5 = typical; a closer defender, a harder
+    shot type or the shooter's weak zone raise it. E.g. a wide-open catch-and-shoot three by an
+    average shooter ~3, a very tight one ~7, an open floater at the rim 1."""
+    d = 5 - DIFFICULTY_SCALE * math.log(contest_factor * type_factor * player_factor ** PLAYER_WEIGHT)
     return round(min(10.0, max(1.0, d)), 1)
 
 
@@ -198,8 +204,9 @@ def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts, type_f
             "contest_factor": round(factor, 3), "type_factor": round(tf, 3),
             "xfg": round(expected_fg(zfg, factor, tf), 3),
             "league_xfg": round(expected_fg(lg, factor, tf), 3),
-            "difficulty": difficulty(expected_fg(lg, factor, tf)),
-            "difficulty_label": difficulty_label(difficulty(expected_fg(lg, factor, tf)))}
+            "player_factor": round(zfg / lg, 3) if lg else 1.0,
+            "difficulty": difficulty(factor, tf, zfg / lg if lg else 1.0),
+            "difficulty_label": difficulty_label(difficulty(factor, tf, zfg / lg if lg else 1.0))}
 
 
 def player_ids(shots_df):
