@@ -32,6 +32,7 @@ contest:
 
 xfg:
   zone_prior_attempts: 25  # shrink a player's zone FG% toward league by this many attempts
+  type_prior_makes: 20     # shrink a shot-type factor toward 1 by this many expected makes
 
 # Per-game facts the video can't tell us. TEAM_NAME as in shots.csv.
 games:

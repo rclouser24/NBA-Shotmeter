@@ -14,7 +14,9 @@ Method (v1):
   frame where his hands are highest is the release.
 - Each player's floor spot = court position 0.5 s before release, tracked in court feet.
 - Closest defender = nearest opposing player at release to the shooter's floor spot, in court feet.
-- xFG% = shooter's zone FG% x contest factor (src/xfg.py).
+- xFG% = shooter's zone FG% x contest factor x shot-type factor (src/xfg.py).
+
+--xfg-only recomputes xFG% from the existing contest.csv without reading the video.
 """
 import argparse
 import logging
@@ -241,16 +243,7 @@ def contest_game(game_id, video):
     if not court_weights.exists():
         raise SystemExit(f"Missing {court_weights}: train it with python -m src.court --train ...")
     gdir = game_dir(game_id)
-    sync = pd.read_csv(gdir / "sync.csv")
-    missing = [c for c in xfg.ZONE_COLS if c not in sync.columns]
-    if missing:  # sync.csv written before shots.csv carried the zone columns
-        zones_csv = pd.read_csv(gdir / "shots.csv", usecols=["GAME_EVENT_ID"] + missing)
-        sync = sync.merge(zones_csv, on="GAME_EVENT_ID", how="left")
-    shots = sync[sync["video_ts"].notna()]
-    season, _ = season_from_game_id(game_id)
-    factors = xfg.contest_factors(xfg.fetch_contest_splits(season, cfg))
-    zones = {pid: xfg.fetch_player_zones(pid, season, cfg) for pid in xfg.player_ids(shots)}
-    prior = cfg["xfg"]["zone_prior_attempts"]
+    shots = synced_shots(gdir)
 
     from ultralytics import YOLO
     pose = load_model(cfg["contest"]["model"])
@@ -262,29 +255,77 @@ def contest_game(game_id, video):
     for n, shot in enumerate(shots.itertuples(), 1):
         r = measure_shot(pose, court_model, cap, shot, cfg, light_team, img_dir / f"{int(shot.GAME_EVENT_ID)}.jpg")
         r["GAME_EVENT_ID"] = shot.GAME_EVENT_ID
-        if r["status"] == "ok":
-            pts = 3 if str(shot.SHOT_TYPE).startswith("3") else 2
-            profile, league = zones[shot.PLAYER_ID]
-            r.update(xfg.shot_xfg(shot._asdict(), r["defender_ft"], profile, league, factors, prior))
-            r["pts_above_expected"] = round(pts * (shot.SHOT_MADE_FLAG - r["xfg"]), 2)
         log.info("[%d/%d] event %s %s: %s", n, len(shots), shot.GAME_EVENT_ID, shot.PLAYER_NAME,
-                 f"D {r['defender_ft']} ft {r['contest']}, xFG {r['xfg']:.0%} (spot err {r['loc_error_ft']} ft)"
+                 f"D {r['defender_ft']} ft {r['contest']} (spot err {r['loc_error_ft']} ft)"
                  if r["status"] == "ok" else r["status"])
         rows.append(r)
     cap.release()
-    out = pd.DataFrame(rows)
+    out = add_xfg(pd.DataFrame(rows), shots, game_id, cfg)
     out.to_csv(gdir / "contest.csv", index=False)
     log.info("Measured %d/%d synced shots -> %s", (out["status"] == "ok").sum(), len(out), gdir / "contest.csv")
+    return out
+
+
+def synced_shots(gdir):
+    sync = pd.read_csv(gdir / "sync.csv")
+    missing = [c for c in xfg.ZONE_COLS if c not in sync.columns]
+    if missing:  # sync.csv written before shots.csv carried the zone columns
+        zones_csv = pd.read_csv(gdir / "shots.csv", usecols=["GAME_EVENT_ID"] + missing)
+        sync = sync.merge(zones_csv, on="GAME_EVENT_ID", how="left")
+    return sync[sync["video_ts"].notna()]
+
+
+XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor",
+            "xfg", "pts_above_expected"]
+
+
+def add_xfg(measured, shots, game_id, cfg):
+    """measured: contest rows (status, defender_ft, GAME_EVENT_ID) -> same rows with xFG% columns."""
+    season, _ = season_from_game_id(game_id)
+    factors = xfg.contest_factors(xfg.fetch_contest_splits(season, cfg))
+    zones = {pid: xfg.fetch_player_zones(pid, season, cfg) for pid in xfg.player_ids(shots)}
+    type_factors = xfg.shot_type_factors(zones.values(), cfg["xfg"]["type_prior_makes"])
+    prior = cfg["xfg"]["zone_prior_attempts"]
+    by_id = {s.GAME_EVENT_ID: s for s in shots.itertuples()}
+    out = measured.drop(columns=[c for c in XFG_COLS if c in measured.columns])
+    rows = []
+    for r in out.to_dict("records"):
+        shot = by_id[r["GAME_EVENT_ID"]]
+        if r["status"] == "ok":
+            _, profile, league = zones[shot.PLAYER_ID]
+            r.update(xfg.shot_xfg(shot._asdict(), r["defender_ft"], profile, league, factors, prior, type_factors))
+            pts = 3 if str(shot.SHOT_TYPE).startswith("3") else 2
+            r["pts_above_expected"] = round(pts * (shot.SHOT_MADE_FLAG - r["xfg"]), 2)
+            log.info("event %s %s, %s: xFG %.0f%% (zone %.0f%% x contest %.2f x type %.2f)",
+                     shot.GAME_EVENT_ID, shot.PLAYER_NAME, shot.ACTION_TYPE, 100 * r["xfg"],
+                     100 * r["zone_fg"], r["contest_factor"], r["type_factor"])
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def rescore_game(game_id):
+    """Recompute xFG% in contest.csv from NBA data only (no video)."""
+    cfg = load_config()
+    gdir = game_dir(game_id)
+    out = add_xfg(pd.read_csv(gdir / "contest.csv"), synced_shots(gdir), game_id, cfg)
+    out.to_csv(gdir / "contest.csv", index=False)
+    log.info("Rescored %d shots -> %s", out["xfg"].notna().sum(), gdir / "contest.csv")
     return out
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game-id", required=True)
-    p.add_argument("--video", required=True)
+    p.add_argument("--video")
+    p.add_argument("--xfg-only", action="store_true", help="recompute xFG%% from contest.csv, no video")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    contest_game(validate_game_id(args.game_id), validate_video_path(args.video))
+    if args.xfg_only:
+        rescore_game(validate_game_id(args.game_id))
+    elif not args.video:
+        p.error("--video is required unless --xfg-only")
+    else:
+        contest_game(validate_game_id(args.game_id), validate_video_path(args.video))
 
 
 if __name__ == "__main__":
