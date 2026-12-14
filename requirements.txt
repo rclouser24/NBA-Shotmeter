@@ -5,3 +5,5 @@ pandas==3.1.2
 numpy==2.5.5
 pyyaml==6.0.4
 pytest==9.2.0
+# Milestone 2: contest meter. AGPL-3.0: needs a commercial licence for closed-source/commercial use.
+ultralytics==8.4.234

@@ -17,3 +17,6 @@ __pycache__/
 # Graphics
 graphics/node_modules/
 graphics/out/
+
+# Model weights
+models/
