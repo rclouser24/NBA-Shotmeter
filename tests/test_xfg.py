@@ -2,7 +2,7 @@ import pytest
 
 import pandas as pd
 
-from src.xfg import (contest_factors, contest_level, difficulty, difficulty_label, expected_fg, monotone_rates, shot_type_factors,
+from src.xfg import (contest_factors, contest_level, difficulty, difficulty_label, jumper_baseline, expected_fg, monotone_rates, shot_type_factors,
                      shrink, split_key, zone_pct)
 
 
@@ -66,9 +66,23 @@ def test_shot_type_factor_compares_with_same_zone_and_shrinks_to_one():
 
 def test_difficulty_is_relative_to_the_spot():
     assert difficulty(1.0, 1.0) == 5.0                  # typical shot from that spot, two or three
-    assert difficulty(1.068, 1.031) == pytest.approx(3.1)  # wide-open catch-and-shoot
+    assert difficulty(1.068, 1.031) == pytest.approx(3.3)  # wide-open catch-and-shoot
     assert difficulty(0.886, 1.031) == pytest.approx(6.8)  # very tight catch-and-shoot three
-    assert difficulty(1.307, 0.97) == 1.0 and difficulty(0.6, 0.9) == 10.0
+    assert difficulty(1.307, 0.97) < 2 and difficulty(0.6, 0.9) > 9.5   # open floater / hopeless shot
+    # the ends are squashed, not clipped: harder shots still score higher near 10
+    assert difficulty(0.75, 1.0) < difficulty(0.7, 1.0) < difficulty(0.65, 1.0) <= 10
     assert [difficulty_label(x) for x in (3.1, 5, 6.8, 9)] == ["Easy", "Medium", "Hard", "Very hard"]
     # the shooter's own zone: 45% where the league makes 36% makes the same shot easier for that shooter
     assert difficulty(1.0, 1.0, 0.45 / 0.36) < 5 < difficulty(1.0, 1.0, 0.30 / 0.36)
+    # a three (league 35% there vs 39% on all jumpers) scores harder than a typical jumper
+    assert difficulty(1.0, 1.0, 1.0, 0.35 / 0.39) > 5
+    assert difficulty(1.0, 1.0, 1.0, 0.35 / 0.39, spot_weight=0) == 5.0
+    # a tight contest counts double with contest_penalty_weight=2; a wide-open bonus does not
+    assert difficulty(0.939, 1.0, contest_penalty_weight=2) == pytest.approx(7.4, abs=0.05)
+    assert difficulty(1.068, 1.0, contest_penalty_weight=2) == difficulty(1.068, 1.0)
+
+
+def test_jumper_baseline_leaves_out_the_restricted_area():
+    league = {"Restricted Area|Center(C)|Less Than 8 ft.": [700, 1000],
+              "Mid-Range|Center(C)|16-24 ft.": [40, 100], "Above the Break 3|Center(C)|24+ ft.": [35, 100]}
+    assert jumper_baseline(league) == pytest.approx(0.375)

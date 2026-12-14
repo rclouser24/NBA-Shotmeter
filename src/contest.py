@@ -297,7 +297,7 @@ def synced_shots(gdir):
     return sync[sync["video_ts"].notna()]
 
 
-XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor", "player_factor",
+XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor", "player_factor", "spot_factor",
             "xfg", "league_xfg", "difficulty", "difficulty_label", "pts_above_expected"]
 
 
@@ -315,7 +315,8 @@ def add_xfg(measured, shots, game_id, cfg):
         shot = by_id[r["GAME_EVENT_ID"]]
         if r["status"] == "ok":
             _, profile, league = zones[shot.PLAYER_ID]
-            r.update(xfg.shot_xfg(shot._asdict(), r["defender_ft"], profile, league, factors, prior, type_factors))
+            r.update(xfg.shot_xfg(shot._asdict(), r["defender_ft"], profile, league, factors, prior, type_factors,
+                                  {k: cfg["xfg"][k] for k in ("player_weight", "spot_weight", "contest_penalty_weight")}))
             pts = 3 if str(shot.SHOT_TYPE).startswith("3") else 2
             r["pts_above_expected"] = round(pts * (shot.SHOT_MADE_FLAG - r["xfg"]), 2)
             log.info("event %s %s, %s: xFG %.0f%% (zone %.0f%% x contest %.2f x type %.2f)",

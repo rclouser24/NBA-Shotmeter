@@ -1,7 +1,7 @@
 """Expected FG% (xFG%) for a jump shot.
 
     xFG = player's zone FG% (shrunk toward league)  x  contest factor  x  shot-type factor
-    difficulty (1-10) = 5 - 20 x ln(contest x shot type x (player zone FG% / league zone FG%)^0.5)
+    difficulty (1-10) = 5 - 20 x ln(contest x shot type x player^0.5 x spot^0.5): see difficulty()
 
 - Player's zone FG%: the shooter's regular-season makes/attempts from the shot's zone
   (SHOT_ZONE_BASIC + AREA + RANGE), shrunk toward the league zone average:
@@ -101,18 +101,33 @@ def expected_fg(zone_fg, factor, type_factor=1.0):
 # Difficulty compares a shot with a typical shot from the same spot, so threes don't score harder
 # just for going in less often: 5 = typical, each 5% lower make chance adds about 1 point.
 DIFFICULTY_SCALE = 20.0
-PLAYER_WEIGHT = 0.5  # the shooter's zone FG% counts at half weight: zone samples are small
 DIFFICULTY_LABELS = [(3.5, "Easy"), (6.0, "Medium"), (8.0, "Hard"), (float("inf"), "Very hard")]
 
 
-def difficulty(contest_factor, type_factor, player_factor=1.0):
-    """Shot difficulty 1-10 versus a typical shot from the same spot by an average NBA player:
-    5 - 20 x ln(contest x shot type x player^0.5), where player = the shooter's own season FG%
-    from that zone (shrunk toward league) / the league's, at half weight (small samples). 5 = typical; a closer defender, a harder
-    shot type or the shooter's weak zone raise it. E.g. a wide-open catch-and-shoot three by an
-    average shooter ~3, a very tight one ~7, an open floater at the rim 1."""
-    d = 5 - DIFFICULTY_SCALE * math.log(contest_factor * type_factor * player_factor ** PLAYER_WEIGHT)
-    return round(min(10.0, max(1.0, d)), 1)
+def difficulty(contest_factor, type_factor, player_factor=1.0, spot_factor=1.0,
+               player_weight=0.5, spot_weight=0.5, contest_penalty_weight=1.0):
+    """Shot difficulty 1-10, 5 = a typical jump shot:
+        5 - 20 x ln(contest' x shot type x player^player_weight x spot^spot_weight)
+    contest' = contest^contest_penalty_weight when the contest lowers the make chance (factor < 1),
+    so a tight contest counts more than the league's raw FG% splits alone suggest; open shots
+    keep their plain factor.
+    player = the shooter's season FG% from that zone (shrunk) / the league's from that zone;
+    spot = the league's FG% from that zone / its FG% on all shots outside the restricted area,
+    so longer, lower-percentage spots (threes) score harder. Weights in config.yaml (xfg:)."""
+    contest = contest_factor ** contest_penalty_weight if contest_factor < 1 else contest_factor
+    f = contest * type_factor * player_factor ** player_weight * spot_factor ** spot_weight
+    raw = 5 - DIFFICULTY_SCALE * math.log(f)
+    # squash smoothly into 1-10 instead of clipping, so the hardest shots stay distinguishable
+    return round(5.5 + 4.5 * math.tanh((raw - 5.5) / 4.5), 1)
+
+
+def jumper_baseline(league):
+    """League FG% on all shots outside the restricted area (league: {zone_key: [makes, attempts]})."""
+    m = a = 0
+    for zone, (zm, za) in league.items():
+        if not zone.startswith(("Restricted Area", "Backcourt")):
+            m, a = m + zm, a + za
+    return m / a if a else 0.39
 
 
 def difficulty_label(score):
@@ -195,18 +210,21 @@ def fetch_player_zones(player_id, season, cfg):
     return shots, profile, league
 
 
-def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts, type_factors=None):
-    """xFG% and its parts for one shot (a row with zone columns, SHOT_DISTANCE, SHOT_TYPE, ACTION_TYPE)."""
+def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts, type_factors=None, weights=None):
+    """xFG% and its parts for one shot (a row with zone columns, SHOT_DISTANCE, SHOT_TYPE, ACTION_TYPE).
+    weights: {"player_weight", "spot_weight", "contest_penalty_weight"} for the difficulty score."""
     zfg, m, a, lg = zone_pct(profile, league, zone_key(shot), prior_attempts)
     factor = factors[split_key(defender_ft, shot["SHOT_DISTANCE"], shot["SHOT_TYPE"])]
     tf = (type_factors or {}).get(shot.get("ACTION_TYPE"), 1.0)
+    pf = zfg / lg if lg else 1.0
+    sf = lg / jumper_baseline(league) if lg else 1.0
+    d = difficulty(factor, tf, pf, sf, **(weights or {}))
     return {"zone_fg": round(zfg, 3), "zone_makes": m, "zone_attempts": a, "league_zone_fg": round(lg, 3),
             "contest_factor": round(factor, 3), "type_factor": round(tf, 3),
             "xfg": round(expected_fg(zfg, factor, tf), 3),
             "league_xfg": round(expected_fg(lg, factor, tf), 3),
-            "player_factor": round(zfg / lg, 3) if lg else 1.0,
-            "difficulty": difficulty(factor, tf, zfg / lg if lg else 1.0),
-            "difficulty_label": difficulty_label(difficulty(factor, tf, zfg / lg if lg else 1.0))}
+            "player_factor": round(pf, 3), "spot_factor": round(sf, 3),
+            "difficulty": d, "difficulty_label": difficulty_label(d)}
 
 
 def player_ids(shots_df):
