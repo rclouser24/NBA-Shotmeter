@@ -19,6 +19,10 @@ sync:
 contest:
   model: yolo11m-pose.pt    # people + pose (ultralytics release weights, downloaded to models/)
   court_model: court_keypoints.pt  # trained locally: python -m src.court --train <dataset yaml>
+  ball_model: yolo11m.pt     # ball detection for the release frame (ultralytics release weights)
+  ball_imgsz: 1920          # the ball is small: detect at near full resolution
+  ball_conf: 0.15
+  ball_search_frames: 10    # look for the release this many samples either side of the pose pick
   court_min_conf: 0.5       # court landmarks below this confidence are ignored
   court_min_quality: 0.18   # share of fitted line points that land on a painted line; lower = frame skipped
   device: mps               # mps (Apple GPU), cuda, or cpu

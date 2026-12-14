@@ -1,6 +1,6 @@
 import pytest
 
-from src.contest import closest_defender, floor_spot, on_court, pick_shooter, team_of
+from src.contest import ball_release, closest_defender, floor_spot, follow, on_court, overlay_frames, pick_shooter, team_of
 
 
 def test_team_of_dark_ref_light():
@@ -58,3 +58,62 @@ def test_closest_defender_track_does_not_latch_onto_the_shooter():
     # nearest earlier player to the defender's spot is the shooter (5 ft) - must not be used
     ft, _ = closest_defender(frames, 1, shooter_now, [defender_now], 0.5)
     assert ft == 5.0
+
+
+def test_follow_tracks_the_player_both_ways():
+    a0, a1, a2 = p(0, 0, (20, 20)), p(0, 0, (21, 20)), p(0, 0, (22, 21))
+    b0, b1, b2 = p(0, 0, (40, 30)), p(0, 0, (39, 30)), p(0, 0, (38, 30))
+    frames = [(0.0, [a0, b0]), (0.1, [b1, a1]), (0.2, [a2, b2])]
+    track = follow(frames, 1, a1)
+    assert track[0] is a0 and track[1] is a1 and track[2] is a2
+
+
+def test_overlay_frames_show_the_defender_closing_in():
+    import numpy as np
+    shooter = [p(0, 0, (20, 20)) for _ in range(3)]
+    defender = [p(0, 0, (20, 20 + d)) for d in (9, 6, 3)]  # closing out
+    frames = [(0.1 * k, [shooter[k], defender[k]]) for k in range(3)]
+    for k in range(3):
+        shooter[k]["group"], defender[k]["group"] = "light", "dark"
+        shooter[k]["box"] = defender[k]["box"] = (0, 0, 10, 20)
+    H = np.eye(3)
+    out = overlay_frames(frames, [H] * 3, [None] * 3, 2, shooter[2], "dark", 0.5, 0.05)
+    assert [f["ft"] for f in out] == [9.0, 6.0, 3.0]
+    # the live value at the release is the measured contest
+    assert out[2]["ft"] == closest_defender(frames, 2, shooter[2], [defender[2]], 0.05)[0]
+    assert out[2]["release"] and not out[0]["release"] and len(out[0]["G"]) == 9
+
+
+BOX = (100, 100, 200, 400)  # shooter box: 100 wide, 300 tall
+
+
+def test_release_is_the_last_frame_with_the_ball_in_hand():
+    boxes = {k: BOX for k in range(10)}
+    balls = {2: [(150, 300)], 3: [(140, 190)],   # dribbles, even from a crouch: not "in hand"
+             4: [(150, 120)], 5: [(160, 90)],   # gathered and up above the head
+             7: [(400, 900)]}                    # someone else's ball far away
+    assert ball_release(boxes, balls, 8) == (5, "ball")
+
+
+def test_release_after_a_catch_uses_the_ball_in_the_air():
+    boxes = {k: BOX for k in range(12)}
+    balls = {2: [(150, 200)],    # the catch, ball at the chest
+             9: [(180, -100)]}   # in flight above the head; frames 3-8 lost in blur
+    assert ball_release(boxes, balls, 10) == (8, "ball")
+
+
+def test_release_falls_back_to_the_ball_in_the_air():
+    boxes = {k: BOX for k in range(10)}
+    balls = {6: [(170, -150)]}  # first seen high above the shooter's head
+    assert ball_release(boxes, balls, 8) == (5, "ball")
+
+
+def test_release_keeps_the_pose_pick_without_the_ball():
+    assert ball_release({k: BOX for k in range(10)}, {}, 7) == (7, "pose")
+
+
+def test_follow_does_not_jump_onto_the_defender():
+    shooter0, shooter1 = p(0, 0, (20, 20), "light"), p(0, 0, (21.5, 20), "light")
+    defender1 = p(0, 0, (20.5, 20), "dark")   # nearer than the shooter's next position
+    frames = [(0.0, [shooter0]), (0.1, [defender1, shooter1])]
+    assert follow(frames, 0, shooter0)[1] is shooter1
