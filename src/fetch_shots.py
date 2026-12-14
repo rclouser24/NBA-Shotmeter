@@ -22,6 +22,7 @@ NON_JUMP_WORDS = ("layup", "dunk", "hook", "tip", "putback", "alley oop", "finge
 KEEP_COLUMNS = [
     "GAME_ID", "GAME_EVENT_ID", "PLAYER_ID", "PLAYER_NAME", "TEAM_ID", "TEAM_NAME",
     "PERIOD", "MINUTES_REMAINING", "SECONDS_REMAINING", "ACTION_TYPE", "SHOT_TYPE",
+    "SHOT_ZONE_BASIC", "SHOT_ZONE_AREA", "SHOT_ZONE_RANGE",
     "SHOT_DISTANCE", "LOC_X", "LOC_Y", "SHOT_MADE_FLAG",
 ]
 

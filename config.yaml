@@ -16,6 +16,28 @@ sync:
   window_after_s: 1.0
   max_interp_gap_s: 10.0   # max video gap to interpolate across missing reads
 
+contest:
+  model: yolo11m-pose.pt    # people + pose (ultralytics release weights, downloaded to models/)
+  court_model: court_keypoints.pt  # trained locally: python -m src.court --train <dataset yaml>
+  court_min_conf: 0.5       # court landmarks below this confidence are ignored
+  court_min_quality: 0.18   # share of fitted line points that land on a painted line; lower = frame skipped
+  device: mps               # mps (Apple GPU), cuda, or cpu
+  imgsz: 1920               # detection input size; the ball is small, keep this high
+  sample_fps: 10            # frames per second searched around each shot
+  search_before_s: 3.0      # release search window around video_ts
+  search_after_s: 0.5
+  floor_lookback_s: 0.5     # use each player's lowest foot point over this long (jumps)
+  max_loc_error_ft: 6.0     # shooter must stand within this of the NBA-logged shot spot
+  lift_bonus_ft: 10.0       # hands-up bonus when picking the release frame (ft per unit lift)
+
+xfg:
+  zone_prior_attempts: 25  # shrink a player's zone FG% toward league by this many attempts
+
+# Per-game facts the video can't tell us. TEAM_NAME as in shots.csv.
+games:
+  "0062500001":
+    light_jersey_team: San Antonio Spurs
+
 leaderboard:
   min_shots: 30
 
