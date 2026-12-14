@@ -1,6 +1,6 @@
 import pytest
 
-from src.contest import floor_spot, on_court, pick_shooter, team_of
+from src.contest import closest_defender, floor_spot, on_court, pick_shooter, team_of
 
 
 def test_team_of_dark_ref_light():
@@ -41,3 +41,20 @@ def test_floor_spot_follows_the_player_back_in_court_feet():
     assert floor_spot(frames, 2, frames[2][1][1], 0.5) == (30, 4)
     # nobody within reach in the previous frame: keep the current spot
     assert floor_spot(frames, 2, p(0, 0, (60, 40)), 0.5) == (60, 40)
+
+
+def test_closest_defender_keeps_the_smaller_of_release_and_earlier():
+    shooter_then, shooter_now = p(0, 0, (20, 20)), p(0, 0, (20, 21))
+    jumper_then, jumper_now = p(0, 0, (22, 20)), p(0, 0, (26, 20))  # in the air at release: reads far
+    frames = [(0.0, [shooter_then, jumper_then]), (0.5, [shooter_now, jumper_now])]
+    ft, d = closest_defender(frames, 1, shooter_now, [jumper_now], 0.5)
+    assert d is jumper_now and ft == 2.0
+
+
+def test_closest_defender_track_does_not_latch_onto_the_shooter():
+    shooter_then, shooter_now = p(0, 0, (20, 20)), p(0, 0, (20, 20))
+    defender_then, defender_now = p(0, 0, (30, 20)), p(0, 0, (25, 20))  # closing out
+    frames = [(0.0, [shooter_then, defender_then]), (0.5, [shooter_now, defender_now])]
+    # nearest earlier player to the defender's spot is the shooter (5 ft) - must not be used
+    ft, _ = closest_defender(frames, 1, shooter_now, [defender_now], 0.5)
+    assert ft == 5.0
