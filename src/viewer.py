@@ -125,7 +125,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="stats"></div>
-  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · xFG% = shooter's season FG% from that zone × contest factor (closest defender) × shot-type factor (pull-up, step-back, catch-and-shoot…). Points above expected = actual points − expected points, for shots with an xFG%.</div>
+  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Make chance = the shooter's season FG% from that spot, adjusted for how closely they were guarded and the shot type (pull-up, step-back, catch-and-shoot…). Higher = easier shot. Points vs expected = actual points − expected points, for shots with a make chance.</div>
 </main>
 <aside>
   <header><h1>Jump shots · __GAME_ID__</h1><p id="count"></p></header>
@@ -149,7 +149,7 @@ SHOTS.forEach((s, i) => {
   li.innerHTML = `<span class="clock">${clock(s).slice(3)}</span>
     <span><div class="name">${s.PLAYER_NAME}</div><div class="type">${s.ACTION_TYPE} · ${s.SHOT_DISTANCE} ft</div></span>
     <span class="dot ${s.SHOT_MADE_FLAG ? "made" : "miss"}"></span>`;
-  if (s.xfg != null) li.querySelector(".type").textContent += ` · xFG ${Math.round(100 * s.xfg)}%`;
+  if (s.xfg != null) li.querySelector(".type").textContent += ` · make ${Math.round(100 * s.xfg)}%`;
   li.onclick = () => seekTo(i);
   list.appendChild(li);
 });
@@ -174,15 +174,29 @@ function paeBox(label, t, pred) {
   let pae = 0, n = 0, xsum = 0;
   for (const s of SHOTS) if (s.xfg != null && s.video_ts + REVEAL_AFTER <= t && pred(s)) { pae += s.pts_above_expected; xsum += s.xfg; n++; }
   const v = n ? `${pae >= 0 ? "+" : ""}${pae.toFixed(1)}` : "–";
-  return `<div class="stat"><div class="label">${label} pts vs expected</div><div class="val" style="color:${!n ? "inherit" : pae >= 0 ? "var(--made)" : "var(--miss)"}">${v}</div><div class="sub">${n ? `avg xFG ${Math.round(100 * xsum / n)}% · ${n} shots` : "no measured shots yet"}</div></div>`;
+  return `<div class="stat"><div class="label">${label} pts vs expected</div><div class="val" style="color:${!n ? "inherit" : pae >= 0 ? "var(--made)" : "var(--miss)"}">${v}</div><div class="sub">${n ? `avg make chance ${Math.round(100 * xsum / n)}% · ${n} shots` : "no measured shots yet"}</div></div>`;
 }
 const CONTEST_COLOR = {"Very tight": "var(--miss)", "Tight": "#ff9f43", "Open": "var(--accent)", "Wide open": "var(--made)"};
+function signedPct(f) {
+  const d = Math.round(100 * (f - 1));
+  return d === 0 ? "±0%" : `${d > 0 ? "+" : "−"}${Math.abs(d)}%`;
+}
+function shotTypeLabel(action) {
+  if (!action || action === "Jump Shot") return "catch-and-shoot";
+  return action.replace(/\s*jump shot$/i, "").replace(/pull-?up/i, "pull-up").toLowerCase();
+}
 function difficulty(s) {
   if (s.xfg == null) return `<div class="l" style="grid-column:span 2">Difficulty not measured${s.status && s.status !== "ok" ? ` (${s.status.replace("_", " ")})` : ""}</div>`;
-  const x = Math.round(100 * s.xfg);
-  return `<div class="x">${x}%<small>xFG</small></div>
+  const x = Math.round(100 * s.xfg), usual = Math.round(100 * s.zone_fg);
+  const name = s.PLAYER_NAME.split(" ").slice(-1)[0];
+  const diff = x - usual;
+  const tag = diff >= 1 ? ["Easier", "var(--made)"] : diff <= -1 ? ["Harder", "var(--miss)"] : ["About the same as", "var(--dim)"];
+  const steps = [`${s.contest.toLowerCase()} <b>${signedPct(s.contest_factor)}</b>`];
+  if (s.type_factor != null) steps.push(`${shotTypeLabel(s.ACTION_TYPE)} <b>${signedPct(s.type_factor)}</b>`);
+  return `<div class="x">${x}%<small>make chance</small></div>
+    <div class="l"><b style="color:${tag[1]}">${tag[0]}${tag[0].startsWith("About") ? "" : " than"} ${name}'s usual shot from here</b></div>
+    <div class="l">${name}'s usual from here <b>${usual}%</b> <span style="opacity:.7">(${s.zone_makes}/${s.zone_attempts} this season)</span> → ${steps.join(" → ")}</div>
     <div class="l">Contest <b style="color:${CONTEST_COLOR[s.contest]}">${s.contest}</b> · closest D <b>${s.defender_ft.toFixed(1)} ft</b>${s.defenders_seen < 5 ? ` <span style="opacity:.7">(${s.defenders_seen}/5 defenders in view: may be closer)</span>` : ""}</div>
-    <div class="l">Zone FG% <b>${Math.round(100 * s.zone_fg)}%</b> (${s.zone_makes}/${s.zone_attempts} this season) × contest <b>${s.contest_factor.toFixed(2)}</b>${s.type_factor != null ? ` × shot type <b>${s.type_factor.toFixed(2)}</b>` : ""}</div>
     <div class="meter" style="grid-column:2"><i style="width:${x}%;background:${CONTEST_COLOR[s.contest]}"></i></div>`;
 }
 
