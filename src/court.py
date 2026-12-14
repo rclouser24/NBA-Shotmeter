@@ -5,6 +5,8 @@ y = 0..50 from the far sideline (top of the broadcast) to the near sideline.
 
 The keypoint model is a YOLO pose model trained locally (python -m src.court --train ...) on
 Roboflow's basketball-court-detection-2 dataset (CC BY 4.0), 33 landmarks.
+Fine-tuning for courts it can't read (anchors, registration, labels, evaluation):
+tools/court_training/README.md.
 """
 import numpy as np
 
