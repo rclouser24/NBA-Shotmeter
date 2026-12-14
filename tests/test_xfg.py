@@ -2,7 +2,7 @@ import pytest
 
 import pandas as pd
 
-from src.xfg import (contest_factors, contest_level, expected_fg, monotone_rates, shot_type_factors,
+from src.xfg import (contest_factors, contest_level, difficulty, difficulty_label, expected_fg, monotone_rates, shot_type_factors,
                      shrink, split_key, zone_pct)
 
 
@@ -62,3 +62,10 @@ def test_shot_type_factor_compares_with_same_zone_and_shrinks_to_one():
     assert f["Jump Shot"] == pytest.approx(50 / 40)
     shrunk = shot_type_factors([(pd.DataFrame(rows), profile, {})], prior_makes=40)
     assert f["Pullup Jump shot"] < shrunk["Pullup Jump shot"] < 1 < shrunk["Jump Shot"] < f["Jump Shot"]
+
+
+def test_difficulty_scale_and_labels():
+    assert difficulty(0.70) == 1.0 and difficulty(0.95) == 1.0
+    assert difficulty(0.25) == 10.0 and difficulty(0.10) == 10.0
+    assert difficulty(0.385) == 7.3  # wide-open catch-and-shoot three
+    assert [difficulty_label(x) for x in (2, 7.3, 8, 9.2)] == ["Easy", "Medium", "Hard", "Very hard"]

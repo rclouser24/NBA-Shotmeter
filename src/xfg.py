@@ -1,6 +1,7 @@
 """Expected FG% (xFG%) for a jump shot.
 
     xFG = player's zone FG% (shrunk toward league)  x  contest factor  x  shot-type factor
+    difficulty (1-10) from an average player's make chance = league zone FG% x contest x shot type
 
 - Player's zone FG%: the shooter's regular-season makes/attempts from the shot's zone
   (SHOT_ZONE_BASIC + AREA + RANGE), shrunk toward the league zone average:
@@ -96,6 +97,22 @@ def expected_fg(zone_fg, factor, type_factor=1.0):
     return min(0.99, max(0.01, zone_fg * factor * type_factor))
 
 
+# Difficulty scale anchors: an average NBA player's make chance that scores 1 and 10.
+EASIEST, HARDEST = 0.70, 0.25
+DIFFICULTY_LABELS = [(4.0, "Easy"), (7.5, "Medium"), (8.5, "Hard"), (float("inf"), "Very hard")]
+
+
+def difficulty(league_make_chance):
+    """Shot difficulty 1-10 from an average NBA player's make chance on this shot
+    (league zone FG% x contest factor x shot-type factor): 70%+ -> 1, 25% or less -> 10."""
+    d = 1 + 9 * (EASIEST - league_make_chance) / (EASIEST - HARDEST)
+    return round(min(10.0, max(1.0, d)), 1)
+
+
+def difficulty_label(score):
+    return next(label for upper, label in DIFFICULTY_LABELS if score < upper)
+
+
 def shot_type_factors(players, prior_makes):
     """players: [(shots df, profile, league)] -> {ACTION_TYPE: factor}.
     factor = (makes + K) / (expected makes + K), expected from each shot's player zone FG%."""
@@ -179,7 +196,10 @@ def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts, type_f
     tf = (type_factors or {}).get(shot.get("ACTION_TYPE"), 1.0)
     return {"zone_fg": round(zfg, 3), "zone_makes": m, "zone_attempts": a, "league_zone_fg": round(lg, 3),
             "contest_factor": round(factor, 3), "type_factor": round(tf, 3),
-            "xfg": round(expected_fg(zfg, factor, tf), 3)}
+            "xfg": round(expected_fg(zfg, factor, tf), 3),
+            "league_xfg": round(expected_fg(lg, factor, tf), 3),
+            "difficulty": difficulty(expected_fg(lg, factor, tf)),
+            "difficulty_label": difficulty_label(difficulty(expected_fg(lg, factor, tf)))}
 
 
 def player_ids(shots_df):

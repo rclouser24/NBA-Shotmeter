@@ -13,7 +13,8 @@ Method (v1):
 - Shooter = shooting-team player standing at the NBA-logged shot location (LOC_X/LOC_Y); the
   frame where his hands are highest is the release.
 - Each player's floor spot = court position 0.5 s before release, tracked in court feet.
-- Closest defender = nearest opposing player at release to the shooter's floor spot, in court feet.
+- Closest defender = nearest opposing (or unknown-team) player to the shooter's floor spot, in
+  court feet. Each defender is measured at release and 0.5 s earlier; the smaller distance counts.
 - xFG% = shooter's zone FG% x contest factor x shot-type factor (src/xfg.py).
 
 --xfg-only recomputes xFG% from the existing contest.csv without reading the video.
@@ -84,23 +85,47 @@ def pick_shooter(frames, team_group, locations, lift_bonus_ft, max_loc_ft):
     return None if best is None else best[1:]
 
 
-def floor_spot(frames, i, player, back_s, max_step_ft=6.0):
-    """Court position of `player` back_s seconds before frame i, followed frame to frame by the
-    nearest player in court feet. Half a second before release a shooter's feet are on the floor;
-    at release they are in the air, which throws the court position off."""
+def floor_track(frames, i, player, back_s, max_step_ft=6.0, allowed=None):
+    """`player` (from frame i) followed back back_s seconds, frame by frame, by the nearest
+    player in court feet. Returns {frame index: player dict}. allowed(frame_index, p) filters
+    the candidates (e.g. to keep a defender's track off the shooter)."""
     t_i = frames[i][0]
-    ref = player
-    for t, players in reversed(frames[:i]):
+    track, ref = {i: player}, player
+    for k in range(i - 1, -1, -1):
+        t, players = frames[k]
         if t < t_i - back_s - 1e-6:
             break
-        cands = [p for p in players if p.get("court") is not None]
+        cands = [p for p in players if p.get("court") is not None and (allowed is None or allowed(k, p))]
         if not cands:
             break
         near = min(cands, key=lambda p: dist(p["court"], ref["court"]))
         if dist(near["court"], ref["court"]) > max_step_ft:
             break
-        ref = near
-    return ref["court"]
+        track[k] = ref = near
+    return track
+
+
+def floor_spot(frames, i, player, back_s, max_step_ft=6.0):
+    """Court position of `player` back_s seconds before frame i. Half a second before release a
+    shooter's feet are on the floor; at release they are in the air, which throws it off."""
+    track = floor_track(frames, i, player, back_s, max_step_ft)
+    return track[min(track)]["court"]
+
+
+def closest_defender(frames, i, shooter, defenders, back_s):
+    """(feet, defender) for the closest defender. Each defender is measured from the shooter's
+    floor spot at two moments, keeping the smaller: where they stand at release, and where they
+    stood back_s earlier (a jumping defender's feet leave the floor and read too far away).
+    A defender's track is kept off the shooter's own track."""
+    shooter_track = floor_track(frames, i, shooter, back_s)
+    spot = shooter_track[min(shooter_track)]["court"]
+    best = None
+    for d in defenders:
+        track = floor_track(frames, i, d, back_s, allowed=lambda k, p: p is not shooter_track.get(k))
+        ft = min(dist(spot, d["court"]), dist(spot, track[min(track)]["court"]))
+        if best is None or ft < best[0]:
+            best = (ft, d)
+    return best
 
 
 # ---------- video ----------
@@ -210,21 +235,18 @@ def measure_shot(pose, court_model, cap, shot, cfg, light_team, out_img):
     team = "light" if shot.TEAM_NAME == light_team else "dark"
     other = "dark" if team == "light" else "light"
     locations = {b: court.shot_location(shot.LOC_X, shot.LOC_Y, b) for b in ("left", "right")}
-    found = pick_shooter(frames, team, locations, ccfg["lift_bonus_ft"], ccfg["max_loc_error_ft"])
+    max_loc = max(ccfg["max_loc_error_ft"], ccfg["max_loc_error_per_ft"] * shot.SHOT_DISTANCE)
+    found = pick_shooter(frames, team, locations, ccfg["lift_bonus_ft"], max_loc)
     if found is None:
         return {"status": "no_shooter", "detail": "no shooting-team player near the logged shot spot"}
     i, shooter, basket, loc_err = found
     t, players = frames[i]
-    defenders = [p for p in players if p["group"] == other]
+    # a defender jumping at the shooter often hides their jersey, so unknown team counts too
+    defenders = [p for p in players if p is not shooter and p["group"] in (other, None)]
     if not defenders:
         return {"status": "no_defender", "release_ts": round(t, 2), "basket": basket}
 
-    back = ccfg["floor_lookback_s"]
-    spot = floor_spot(frames, i, shooter, back)
-    # defenders where they stand at release (following them back can latch onto the shooter)
-    dists = [(dist(spot, d["court"]), n) for n, d in enumerate(defenders)]
-    ft, n = min(dists)
-    closest = defenders[n]
+    ft, closest = closest_defender(frames, i, shooter, defenders, ccfg["floor_lookback_s"])
     cv2.imwrite(str(out_img), annotate(
         images[i], homs[i], players, shooter, defenders, closest,
         f"{shot.PLAYER_NAME}: closest D {ft:.1f} ft ({contest_level(ft)}), {loc_err:.1f} ft from logged spot"))
@@ -276,7 +298,7 @@ def synced_shots(gdir):
 
 
 XFG_COLS = ["zone_fg", "zone_makes", "zone_attempts", "league_zone_fg", "contest_factor", "type_factor",
-            "xfg", "pts_above_expected"]
+            "xfg", "league_xfg", "difficulty", "difficulty_label", "pts_above_expected"]
 
 
 def add_xfg(measured, shots, game_id, cfg):

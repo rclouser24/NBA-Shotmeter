@@ -19,7 +19,8 @@ FIELDS = ["GAME_EVENT_ID", "PLAYER_NAME", "TEAM_NAME", "PERIOD", "MINUTES_REMAIN
           "SECONDS_REMAINING", "ACTION_TYPE", "SHOT_TYPE", "SHOT_DISTANCE", "SHOT_MADE_FLAG",
           "video_ts", "window_start", "window_end"]
 CONTEST_FIELDS = ["status", "defender_ft", "defenders_seen", "contest", "xfg", "zone_fg", "zone_makes", "zone_attempts",
-                  "contest_factor", "type_factor", "pts_above_expected"]
+                  "contest_factor", "type_factor", "league_xfg", "difficulty", "difficulty_label",
+                  "pts_above_expected"]
 
 
 def shots_for_viewer(sync_df, contest_df=None):
@@ -70,7 +71,7 @@ PAGE = r"""<!DOCTYPE html>
   main { display:flex; flex-direction:column; min-width:0; padding:16px; gap:12px; }
   .stage { position:relative; background:#000; border-radius:10px; overflow:hidden; }
   video { display:block; width:100%; max-height:calc(100vh - 150px); }
-  .card { position:absolute; top:16px; left:16px; max-width:420px; background:rgba(14,15,18,.86);
+  .card { position:absolute; top:16px; left:16px; max-width:420px; zoom:.8; background:rgba(14,15,18,.86);
           border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px;
           padding:12px 16px; min-width:260px; backdrop-filter:blur(6px);
           opacity:0; transform:translateY(-6px); transition:opacity .2s, transform .2s; pointer-events:none; }
@@ -84,8 +85,10 @@ PAGE = r"""<!DOCTYPE html>
   .badge.miss { background:var(--miss); color:#1a0505; }
   .card .pct { color:var(--dim); font-variant-numeric:tabular-nums; }
   .diff { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin-top:10px; align-items:baseline; }
-  .diff .x { grid-row:span 3; font-size:34px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; }
-  .diff .x small { display:block; font-size:11px; font-weight:500; color:var(--dim); letter-spacing:.06em; }
+  .diff .x { grid-row:span 5; font-size:64px; font-weight:800; font-variant-numeric:tabular-nums; line-height:.9; }
+  .diff .x span { font-size:20px; font-weight:600; color:var(--dim); }
+  .diff .x small { display:block; margin-top:6px; font-size:11px; font-weight:600; color:var(--dim); letter-spacing:.1em; }
+  .diff .lbl { font-size:22px; font-weight:700; line-height:1.1; }
   .diff .l { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; }
   .diff .l b { color:var(--text); font-weight:600; }
   .meter { height:6px; border-radius:3px; background:var(--line); margin-top:8px; overflow:hidden; }
@@ -125,7 +128,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="stats"></div>
-  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Make chance = the shooter's season FG% from that spot, adjusted for how closely they were guarded and the shot type (pull-up, step-back, catch-and-shoot…). Higher = easier shot. Points vs expected = actual points − expected points, for shots with a make chance.</div>
+  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · Difficulty 1–10 = how hard the shot is for an average NBA player, from where it was taken, how closely it was guarded and the shot type (1 = made 70% of the time, 10 = 25%). The player's own make chance uses their season FG% from that spot instead. Points vs expected = actual points − expected points.</div>
 </main>
 <aside>
   <header><h1>Jump shots · __GAME_ID__</h1><p id="count"></p></header>
@@ -149,7 +152,7 @@ SHOTS.forEach((s, i) => {
   li.innerHTML = `<span class="clock">${clock(s).slice(3)}</span>
     <span><div class="name">${s.PLAYER_NAME}</div><div class="type">${s.ACTION_TYPE} · ${s.SHOT_DISTANCE} ft</div></span>
     <span class="dot ${s.SHOT_MADE_FLAG ? "made" : "miss"}"></span>`;
-  if (s.xfg != null) li.querySelector(".type").textContent += ` · make ${Math.round(100 * s.xfg)}%`;
+  if (s.difficulty != null) li.querySelector(".type").textContent += ` · difficulty ${s.difficulty.toFixed(1)}`;
   li.onclick = () => seekTo(i);
   list.appendChild(li);
 });
@@ -172,32 +175,34 @@ function statBox(label, [m, a]) {
 }
 function paeBox(label, t, pred) {
   let pae = 0, n = 0, xsum = 0;
-  for (const s of SHOTS) if (s.xfg != null && s.video_ts + REVEAL_AFTER <= t && pred(s)) { pae += s.pts_above_expected; xsum += s.xfg; n++; }
+  for (const s of SHOTS) if (s.xfg != null && s.video_ts + REVEAL_AFTER <= t && pred(s)) { pae += s.pts_above_expected; xsum += s.difficulty; n++; }
   const v = n ? `${pae >= 0 ? "+" : ""}${pae.toFixed(1)}` : "–";
-  return `<div class="stat"><div class="label">${label} pts vs expected</div><div class="val" style="color:${!n ? "inherit" : pae >= 0 ? "var(--made)" : "var(--miss)"}">${v}</div><div class="sub">${n ? `avg make chance ${Math.round(100 * xsum / n)}% · ${n} shots` : "no measured shots yet"}</div></div>`;
+  return `<div class="stat"><div class="label">${label} pts vs expected</div><div class="val" style="color:${!n ? "inherit" : pae >= 0 ? "var(--made)" : "var(--miss)"}">${v}</div><div class="sub">${n ? `avg difficulty ${(xsum / n).toFixed(1)} · ${n} shots` : "no measured shots yet"}</div></div>`;
 }
 const CONTEST_COLOR = {"Very tight": "var(--miss)", "Tight": "#ff9f43", "Open": "var(--accent)", "Wide open": "var(--made)"};
-function signedPct(f) {
-  const d = Math.round(100 * (f - 1));
-  return d === 0 ? "±0%" : `${d > 0 ? "+" : "−"}${Math.abs(d)}%`;
-}
+const LEVEL_COLOR = {"Easy": "var(--made)", "Medium": "var(--accent)", "Hard": "#ff9f43", "Very hard": "var(--miss)"};
 function shotTypeLabel(action) {
   if (!action || action === "Jump Shot") return "catch-and-shoot";
   return action.replace(/\s*jump shot$/i, "").replace(/pull-?up/i, "pull-up").toLowerCase();
 }
+const WHY_NOT = {
+  no_shooter: n => `${n} couldn't be picked out at the shot spot in the video (hidden behind other players or off camera)`,
+  no_court: () => "the court isn't visible in this part of the video (replay or close-up)",
+  no_defender: () => "no defenders were found in view",
+};
 function difficulty(s) {
-  if (s.xfg == null) return `<div class="l" style="grid-column:span 2">Difficulty not measured${s.status && s.status !== "ok" ? ` (${s.status.replace("_", " ")})` : ""}</div>`;
-  const x = Math.round(100 * s.xfg), usual = Math.round(100 * s.zone_fg);
   const name = s.PLAYER_NAME.split(" ").slice(-1)[0];
-  const diff = x - usual;
-  const tag = diff >= 1 ? ["Easier", "var(--made)"] : diff <= -1 ? ["Harder", "var(--miss)"] : ["About the same as", "var(--dim)"];
-  const steps = [`${s.contest.toLowerCase()} <b>${signedPct(s.contest_factor)}</b>`];
-  if (s.type_factor != null) steps.push(`${shotTypeLabel(s.ACTION_TYPE)} <b>${signedPct(s.type_factor)}</b>`);
-  return `<div class="x">${x}%<small>make chance</small></div>
-    <div class="l"><b style="color:${tag[1]}">${tag[0]}${tag[0].startsWith("About") ? "" : " than"} ${name}'s usual shot from here</b></div>
-    <div class="l">${name}'s usual from here <b>${usual}%</b> <span style="opacity:.7">(${s.zone_makes}/${s.zone_attempts} this season)</span> → ${steps.join(" → ")}</div>
-    <div class="l">Contest <b style="color:${CONTEST_COLOR[s.contest]}">${s.contest}</b> · closest D <b>${s.defender_ft.toFixed(1)} ft</b>${s.defenders_seen < 5 ? ` <span style="opacity:.7">(${s.defenders_seen}/5 defenders in view: may be closer)</span>` : ""}</div>
-    <div class="meter" style="grid-column:2"><i style="width:${x}%;background:${CONTEST_COLOR[s.contest]}"></i></div>`;
+  if (s.difficulty == null) {
+    const why = WHY_NOT[s.status] ? WHY_NOT[s.status](name) : "this shot hasn't been measured";
+    return `<div class="l" style="grid-column:span 2">Difficulty not available: ${why}.</div>`;
+  }
+  const c = LEVEL_COLOR[s.difficulty_label];
+  return `<div class="x" style="color:${c}">${s.difficulty.toFixed(1)}<span>/10</span><small>DIFFICULTY</small></div>
+    <div class="lbl" style="color:${c}">${s.difficulty_label}</div>
+    <div class="l">${s.contest} · closest defender <b>${s.defender_ft.toFixed(1)} ft</b>${s.defenders_seen < 5 ? ` <span style="opacity:.7">(${s.defenders_seen}/5 defenders in view)</span>` : ""}</div>
+    <div class="l">Shot type <b>${shotTypeLabel(s.ACTION_TYPE)}</b></div>
+    <div class="l">Average NBA player makes it <b>${Math.round(100 * s.league_xfg)}%</b> · ${name} <b>${Math.round(100 * s.xfg)}%</b></div>
+    <div class="meter" style="grid-column:2"><i style="width:${10 * s.difficulty}%;background:${c}"></i></div>`;
 }
 
 let lastKey = "";
