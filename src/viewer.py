@@ -19,7 +19,7 @@ FIELDS = ["GAME_EVENT_ID", "PLAYER_NAME", "TEAM_NAME", "PERIOD", "MINUTES_REMAIN
           "SECONDS_REMAINING", "ACTION_TYPE", "SHOT_TYPE", "SHOT_DISTANCE", "SHOT_MADE_FLAG",
           "video_ts", "window_start", "window_end"]
 CONTEST_FIELDS = ["status", "defender_ft", "defenders_seen", "contest", "xfg", "zone_fg", "zone_makes", "zone_attempts",
-                  "contest_factor", "pts_above_expected"]
+                  "contest_factor", "type_factor", "pts_above_expected"]
 
 
 def shots_for_viewer(sync_df, contest_df=None):
@@ -125,7 +125,7 @@ PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="stats" id="stats"></div>
-  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · xFG% = shooter's season FG% from that zone × contest factor (closest defender). Points above expected = actual points − expected points, for shots with an xFG%.</div>
+  <div class="hint"><kbd>N</kbd> next shot · <kbd>P</kbd> previous · <kbd>Space</kbd> play/pause · xFG% = shooter's season FG% from that zone × contest factor (closest defender) × shot-type factor (pull-up, step-back, catch-and-shoot…). Points above expected = actual points − expected points, for shots with an xFG%.</div>
 </main>
 <aside>
   <header><h1>Jump shots · __GAME_ID__</h1><p id="count"></p></header>
@@ -182,7 +182,7 @@ function difficulty(s) {
   const x = Math.round(100 * s.xfg);
   return `<div class="x">${x}%<small>xFG</small></div>
     <div class="l">Contest <b style="color:${CONTEST_COLOR[s.contest]}">${s.contest}</b> · closest D <b>${s.defender_ft.toFixed(1)} ft</b>${s.defenders_seen < 5 ? ` <span style="opacity:.7">(${s.defenders_seen}/5 defenders in view: may be closer)</span>` : ""}</div>
-    <div class="l">Zone FG% <b>${Math.round(100 * s.zone_fg)}%</b> (${s.zone_makes}/${s.zone_attempts} this season) × contest <b>${s.contest_factor.toFixed(2)}</b></div>
+    <div class="l">Zone FG% <b>${Math.round(100 * s.zone_fg)}%</b> (${s.zone_makes}/${s.zone_attempts} this season) × contest <b>${s.contest_factor.toFixed(2)}</b>${s.type_factor != null ? ` × shot type <b>${s.type_factor.toFixed(2)}</b>` : ""}</div>
     <div class="meter" style="grid-column:2"><i style="width:${x}%;background:${CONTEST_COLOR[s.contest]}"></i></div>`;
 }
 

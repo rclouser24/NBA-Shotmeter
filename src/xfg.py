@@ -1,6 +1,6 @@
 """Expected FG% (xFG%) for a jump shot.
 
-    xFG = player's zone FG% (shrunk toward league)  x  contest factor
+    xFG = player's zone FG% (shrunk toward league)  x  contest factor  x  shot-type factor
 
 - Player's zone FG%: the shooter's regular-season makes/attempts from the shot's zone
   (SHOT_ZONE_BASIC + AREA + RANGE), shrunk toward the league zone average:
@@ -8,6 +8,11 @@
 - Contest factor: league FG% with the closest defender in this bucket / league FG% at any
   defender distance, for the same shot distance (<10 / 10+ ft) and 2PT/3PT. Buckets are
   pooled so a tighter contest never raises the make chance (raw NBA splits aren't monotonic).
+- Shot-type factor: for each ACTION_TYPE (pull-up, step-back, catch-and-shoot "Jump Shot", ...),
+  makes / expected makes, where expected = each shot's player zone FG%. So it measures how the
+  type changes the make chance from the same spot by the same player. Shrunk toward 1 by
+  xfg.type_prior_makes expected makes. Built from the season shots of the players in the video
+  (stats.nba.com refuses the league-wide shot chart).
 
 All NBA data comes from stats.nba.com via nba_api, cached in data/cache/.
 """
@@ -87,8 +92,21 @@ def zone_pct(profile, league, zone, prior_attempts):
     return shrink(m, a, lg_pct, prior_attempts), m, a, lg_pct
 
 
-def expected_fg(zone_fg, factor):
-    return min(0.99, max(0.01, zone_fg * factor))
+def expected_fg(zone_fg, factor, type_factor=1.0):
+    return min(0.99, max(0.01, zone_fg * factor * type_factor))
+
+
+def shot_type_factors(players, prior_makes):
+    """players: [(shots df, profile, league)] -> {ACTION_TYPE: factor}.
+    factor = (makes + K) / (expected makes + K), expected from each shot's player zone FG%."""
+    made, expected = {}, {}
+    for shots, profile, league in players:
+        for _, r in shots.iterrows():
+            zfg = zone_pct(profile, league, zone_key(r), 0)[0]
+            t = r["ACTION_TYPE"]
+            made[t] = made.get(t, 0) + int(r["SHOT_MADE_FLAG"])
+            expected[t] = expected.get(t, 0) + zfg
+    return {t: (made[t] + prior_makes) / (expected[t] + prior_makes) for t in made}
 
 
 def zone_key(row):
@@ -126,7 +144,7 @@ def fetch_contest_splits(season, cfg):
 
 
 def fetch_player_zones(player_id, season, cfg):
-    """(player {zone: [makes, attempts]}, league {zone: [makes, attempts]}) for a regular season."""
+    """(shots df, player {zone: [makes, attempts]}, league {zone: [makes, attempts]}) for a regular season."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache = CACHE_DIR / f"player_shots_{player_id}_{season}.json"
     if cache.exists():
@@ -151,15 +169,17 @@ def fetch_player_zones(player_id, season, cfg):
     la = next(rs for rs in raw["resultSets"] if rs["name"] == "LeagueAverages")
     league = {zone_key(dict(zip(la["headers"], row))): [row[la["headers"].index("FGM")], row[la["headers"].index("FGA")]]
               for row in la["rowSet"]}
-    return profile, league
+    return shots, profile, league
 
 
-def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts):
-    """xFG% and its parts for one shot (a row with zone columns, SHOT_DISTANCE, SHOT_TYPE)."""
+def shot_xfg(shot, defender_ft, profile, league, factors, prior_attempts, type_factors=None):
+    """xFG% and its parts for one shot (a row with zone columns, SHOT_DISTANCE, SHOT_TYPE, ACTION_TYPE)."""
     zfg, m, a, lg = zone_pct(profile, league, zone_key(shot), prior_attempts)
     factor = factors[split_key(defender_ft, shot["SHOT_DISTANCE"], shot["SHOT_TYPE"])]
+    tf = (type_factors or {}).get(shot.get("ACTION_TYPE"), 1.0)
     return {"zone_fg": round(zfg, 3), "zone_makes": m, "zone_attempts": a, "league_zone_fg": round(lg, 3),
-            "contest_factor": round(factor, 3), "xfg": round(expected_fg(zfg, factor), 3)}
+            "contest_factor": round(factor, 3), "type_factor": round(tf, 3),
+            "xfg": round(expected_fg(zfg, factor, tf), 3)}
 
 
 def player_ids(shots_df):

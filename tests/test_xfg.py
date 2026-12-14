@@ -1,6 +1,9 @@
 import pytest
 
-from src.xfg import contest_factors, contest_level, expected_fg, monotone_rates, shrink, split_key, zone_pct
+import pandas as pd
+
+from src.xfg import (contest_factors, contest_level, expected_fg, monotone_rates, shot_type_factors,
+                     shrink, split_key, zone_pct)
 
 
 @pytest.mark.parametrize("ft,label", [(0.5, "Very tight"), (2.0, "Tight"), (5.9, "Open"), (6.0, "Wide open"), (30, "Wide open")])
@@ -43,3 +46,19 @@ def test_zone_pct_and_expected_fg():
     assert zfg == pytest.approx((40 + 25 * 0.357) / 125)
     assert expected_fg(0.5, 0.8) == pytest.approx(0.4)
     assert expected_fg(0.9, 2.0) == 0.99
+
+
+def test_expected_fg_applies_shot_type_factor():
+    assert expected_fg(0.5, 0.9, 0.8) == pytest.approx(0.36)
+
+
+def test_shot_type_factor_compares_with_same_zone_and_shrinks_to_one():
+    zone = {"SHOT_ZONE_BASIC": "Mid-Range", "SHOT_ZONE_AREA": "Center(C)", "SHOT_ZONE_RANGE": "16-24 ft."}
+    rows = [dict(zone, ACTION_TYPE="Pullup Jump shot", SHOT_MADE_FLAG=int(i < 30)) for i in range(100)]
+    rows += [dict(zone, ACTION_TYPE="Jump Shot", SHOT_MADE_FLAG=int(i < 50)) for i in range(100)]
+    profile = {"Mid-Range|Center(C)|16-24 ft.": [80, 200]}  # player shoots 40% there
+    f = shot_type_factors([(pd.DataFrame(rows), profile, {})], prior_makes=0)
+    assert f["Pullup Jump shot"] == pytest.approx(30 / 40)
+    assert f["Jump Shot"] == pytest.approx(50 / 40)
+    shrunk = shot_type_factors([(pd.DataFrame(rows), profile, {})], prior_makes=40)
+    assert f["Pullup Jump shot"] < shrunk["Pullup Jump shot"] < 1 < shrunk["Jump Shot"] < f["Jump Shot"]
