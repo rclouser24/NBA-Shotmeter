@@ -34,6 +34,10 @@ contest:
 xfg:
   zone_prior_attempts: 25  # shrink a player's zone FG% toward league by this many attempts
   type_prior_makes: 20     # shrink a shot-type factor toward 1 by this many expected makes
+  # Difficulty 1-10 (5 = typical jump shot). Weights 0-1 for how much each counts:
+  player_weight: 0.5       # the shooter's own FG% from that zone vs the league's
+  spot_weight: 0.5         # the spot itself: lower-percentage spots (threes) score harder
+  contest_penalty_weight: 2.0  # tight/very tight contests count this many times their league effect
 
 # Per-game facts the video can't tell us. TEAM_NAME as in shots.csv.
 games:
